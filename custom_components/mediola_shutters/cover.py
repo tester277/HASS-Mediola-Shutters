@@ -90,6 +90,14 @@ class MediolaCover(CoordinatorEntity, CoverEntity):
     @property
     def current_cover_position(self) -> Optional[int]:
         """Return current position of cover (0=closed, 100=open)."""
+        # RT: pseudo position is kept in the coordinator (persisted), independent
+        # of the gateway being reachable or listing the device
+        if self._device_type == DEVICE_TYPE_RT:
+            mediola_pos = self.coordinator.rt_positions.get(self._sid)
+            if mediola_pos is None:
+                return None
+            return 100 - mediola_pos  # Invert: Mediola 0=open -> HA 100
+
         for shutter in self.coordinator.data:
             if shutter.get("sid") == self._sid:
                 state = shutter.get("state", "")
@@ -143,7 +151,7 @@ class MediolaCover(CoordinatorEntity, CoverEntity):
             self.coordinator.api.open_shutter, self._device_type, self._sid, self._adr
         )
         if self._device_type == DEVICE_TYPE_RT:
-            self.coordinator.rt_positions[self._sid] = 0  # Mediola 0 = fully open
+            self.coordinator.set_rt_position(self._sid, 0)  # Mediola 0 = fully open
             self.async_write_ha_state()
         await self.coordinator.async_request_refresh()
 
@@ -153,7 +161,7 @@ class MediolaCover(CoordinatorEntity, CoverEntity):
             self.coordinator.api.close_shutter, self._device_type, self._sid, self._adr
         )
         if self._device_type == DEVICE_TYPE_RT:
-            self.coordinator.rt_positions[self._sid] = 100  # Mediola 100 = fully closed
+            self.coordinator.set_rt_position(self._sid, 100)  # Mediola 100 = fully closed
             self.async_write_ha_state()
         await self.coordinator.async_request_refresh()
 
@@ -163,7 +171,7 @@ class MediolaCover(CoordinatorEntity, CoverEntity):
             self.coordinator.api.stop_shutter, self._device_type, self._sid, self._adr
         )
         if self._device_type == DEVICE_TYPE_RT:
-            self.coordinator.rt_positions[self._sid] = 50  # Assume 50% after stop
+            self.coordinator.set_rt_position(self._sid, 50)  # Assume 50% after stop
             self.async_write_ha_state()
         await self.coordinator.async_request_refresh()
 

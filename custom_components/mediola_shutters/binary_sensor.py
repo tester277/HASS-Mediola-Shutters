@@ -12,7 +12,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
+from .const import DEVICE_TYPE_RT, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -79,6 +79,13 @@ class MediolaOpeningSensor(CoordinatorEntity, BinarySensorEntity):
     @property
     def is_on(self) -> Optional[bool]:
         """Return true if the shutter is open (True=open, False=closed)."""
+        # RT: pseudo position from coordinator memory (persisted)
+        if self._device_type == DEVICE_TYPE_RT:
+            position = self.coordinator.rt_positions.get(self._sid)
+            if position is None:
+                return None
+            return position == 0
+
         for shutter in self.coordinator.data:
             if shutter.get("sid") == self._sid:
                 state = shutter.get("state", "")

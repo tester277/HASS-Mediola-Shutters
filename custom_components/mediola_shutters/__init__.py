@@ -7,13 +7,13 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME, Platform
 from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL, DOMAIN
-from .mediola_api import MediolaAPI, MediolaAuthError
+from .mediola_api import MediolaAPI
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -48,7 +48,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     host = entry.data[CONF_HOST]
     username = entry.data[CONF_USERNAME]
     password = entry.data[CONF_PASSWORD]
-    
+
     # Get scan interval from options, fallback to data, fallback to default
     scan_interval = entry.options.get(
         CONF_SCAN_INTERVAL,
@@ -59,7 +59,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     api = MediolaAPI(host, username, password)
 
     # Create coordinator for data updates
-    coordinator = MediolaDataUpdateCoordinator(hass, api, scan_interval, entry)
+    coordinator = MediolaDataUpdateCoordinator(
+        hass, api, scan_interval, entry.entry_id
+    )
+
+    # Load last known pseudo positions of RT (Somfy) shutters
+    await coordinator.async_load_rt_positions()
 
     # Fetch initial data
     await coordinator.async_config_entry_first_refresh()
@@ -80,10 +85,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # Forward setup to platforms
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    
+
     # Register services
     await async_setup_services(hass, entry.entry_id)
-    
+
     # Register options update listener
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
 
@@ -107,11 +112,10 @@ async def async_reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 async def async_setup_services(hass: HomeAssistant, entry_id: str) -> None:
     """Set up services for Mediola Shutters."""
-    
+
     async def handle_open_shutter(call: ServiceCall) -> None:
         """Handle open shutter service call."""
         entity_id = call.data["entity_id"]
-        # Call the cover.open_cover service
         await hass.services.async_call(
             "cover", "open_cover", {"entity_id": entity_id}, blocking=True
         )
@@ -119,7 +123,6 @@ async def async_setup_services(hass: HomeAssistant, entry_id: str) -> None:
     async def handle_close_shutter(call: ServiceCall) -> None:
         """Handle close shutter service call."""
         entity_id = call.data["entity_id"]
-        # Call the cover.close_cover service
         await hass.services.async_call(
             "cover", "close_cover", {"entity_id": entity_id}, blocking=True
         )
@@ -127,7 +130,6 @@ async def async_setup_services(hass: HomeAssistant, entry_id: str) -> None:
     async def handle_stop_shutter(call: ServiceCall) -> None:
         """Handle stop shutter service call."""
         entity_id = call.data["entity_id"]
-        # Call the cover.stop_cover service
         await hass.services.async_call(
             "cover", "stop_cover", {"entity_id": entity_id}, blocking=True
         )
@@ -136,7 +138,6 @@ async def async_setup_services(hass: HomeAssistant, entry_id: str) -> None:
         """Handle set position service call."""
         entity_id = call.data["entity_id"]
         position = call.data["position"]
-        # Call the cover.set_cover_position service
         await hass.services.async_call(
             "cover",
             "set_cover_position",
@@ -219,31 +220,39 @@ class MediolaDataUpdateCoordinator(DataUpdateCoordinator):
         hass: HomeAssistant,
         api: MediolaAPI,
         scan_interval: int,
-        entry: ConfigEntry,
+        entry_id: str,
     ) -> None:
         """Initialize the coordinator."""
         super().__init__(
             hass,
             _LOGGER,
-            config_entry=entry,
             name=DOMAIN,
             update_interval=timedelta(seconds=scan_interval),
         )
         self.api = api
+        self._rt_store = Store(hass, 1, f"{DOMAIN}_rt_positions_{entry_id}")
 
         # Pseudo position tracking for RT (Somfy) shutters
         # Key: sid, Value: position in Mediola logic (0=open, 100=closed)
-        # None = unknown (e.g. after stop or first start)
-        self.rt_positions: dict[str, int | None] = {}
+        # None = unknown (e.g. first start)
+        self.rt_positions: dict = {}
+
+    async def async_load_rt_positions(self) -> None:
+        """Load the last known RT positions from storage."""
+        data = await self._rt_store.async_load()
+        if isinstance(data, dict):
+            self.rt_positions = data
+
+    def set_rt_position(self, sid: str, position) -> None:
+        """Set an RT position and persist it."""
+        self.rt_positions[sid] = position
+        self._rt_store.async_delay_save(lambda: self.rt_positions, 1)
+        # Update all entities (cover, position, opening) immediately
+        self.async_update_listeners()
 
     async def _async_update_data(self):
         """Fetch data from Mediola gateway."""
         try:
             return await self.hass.async_add_executor_job(self.api.get_states)
-        except MediolaAuthError as err:
-            # Triggers the reauth flow (new credentials dialog)
-            raise ConfigEntryAuthFailed(
-                "Mediola gateway rejected the credentials"
-            ) from err
         except Exception as err:
             raise UpdateFailed(f"Error communicating with Mediola gateway: {err}")

@@ -10,7 +10,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
+from .const import DEVICE_TYPE_RT, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -78,6 +78,10 @@ class MediolaPositionSensor(CoordinatorEntity, SensorEntity):
     @property
     def native_value(self) -> Optional[int]:
         """Return the current position percentage (0% = open, 100% = closed)."""
+        # RT: pseudo position from coordinator memory (persisted)
+        if self._device_type == DEVICE_TYPE_RT:
+            return self.coordinator.rt_positions.get(self._sid)
+
         for shutter in self.coordinator.data:
             if shutter.get("sid") == self._sid:
                 state = shutter.get("state", "")
