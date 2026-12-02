@@ -10,6 +10,7 @@ Diese Integration ermöglicht die Steuerung von Rollos über ein Mediola Gateway
 - ✅ Jedes Rollo als separates Gerät mit mehreren Entitäten
 - ✅ Cover-Entität zum Öffnen, Schließen, Stoppen und Positionieren
 - ✅ Positions-Sensor (0-100%)
+- ✅ Pseudo Position für Somfy RTS (0% oder 100%) da Somfy keine aktuelle Position liefert
 - ✅ Binary Sensor für Öffnungsstatus
 - ✅ Config Flow für einfache Installation
 - ✅ Konfigurierbares Aktualisierungsintervall (Standard: 15 Sekunden)
