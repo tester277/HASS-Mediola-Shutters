@@ -9,7 +9,7 @@ from homeassistant.components.cover import (
     CoverEntityFeature,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -27,11 +27,23 @@ async def async_setup_entry(
     """Set up Mediola cover entities from a config entry."""
     coordinator = hass.data[DOMAIN][entry.entry_id]
 
-    entities = []
-    for shutter in coordinator.data:
-        entities.append(MediolaCover(coordinator, shutter, entry))
+    known_sids: set = set()
 
-    async_add_entities(entities)
+    @callback
+    def _async_add_new_shutters() -> None:
+        """Add entities for shutters that are new on the gateway."""
+        new_entities = []
+        for shutter in coordinator.data or []:
+            sid = shutter.get("sid")
+            if sid in known_sids:
+                continue
+            known_sids.add(sid)
+            new_entities.append(MediolaCover(coordinator, shutter, entry))
+        if new_entities:
+            async_add_entities(new_entities)
+
+    _async_add_new_shutters()
+    entry.async_on_unload(coordinator.async_add_listener(_async_add_new_shutters))
 
 
 class MediolaCover(CoordinatorEntity, CoverEntity):

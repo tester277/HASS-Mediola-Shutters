@@ -110,6 +110,29 @@ async def async_reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     await hass.config_entries.async_reload(entry.entry_id)
 
 
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: ConfigEntry, device_entry: dr.DeviceEntry
+) -> bool:
+    """Allow removing shutters that no longer exist on the gateway."""
+    coordinator = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+    if coordinator is None:
+        return False
+
+    # The gateway device itself must never be removed
+    if (DOMAIN, entry.entry_id) in device_entry.identifiers:
+        return False
+
+    # Shutters still reported by the gateway must not be removed
+    active = {
+        f"{entry.entry_id}_{shutter.get('sid')}" for shutter in coordinator.data or []
+    }
+    for domain, identifier in device_entry.identifiers:
+        if domain == DOMAIN and identifier in active:
+            return False
+
+    return True
+
+
 async def async_setup_services(hass: HomeAssistant, entry_id: str) -> None:
     """Set up services for Mediola Shutters."""
 
